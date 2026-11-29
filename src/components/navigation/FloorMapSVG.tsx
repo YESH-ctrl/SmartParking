@@ -112,9 +112,9 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
     }
   }
 
-  // Handle Drag / Pan
+  // Handle Drag / Pan (Active only in Fullscreen to keep standard view constant and fitted to frame)
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (!interactive) return
+    if (!interactive || !isFullscreen) return
     if (e.button === 0) {
       setIsDragging(true)
       setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y })
@@ -122,6 +122,7 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
   }
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    if (!isFullscreen) return
     if (isDragging) {
       setPan({
         x: e.clientX - dragStart.x,
@@ -135,7 +136,7 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
   }
 
   const handleWheel = (e: React.WheelEvent) => {
-    if (!interactive) return
+    if (!interactive || !isFullscreen) return
     e.preventDefault()
     const zoomFactor = e.deltaY < 0 ? 1.12 : 0.88
     setZoom(prev => Math.min(Math.max(0.6, prev * zoomFactor), 4.0))
@@ -148,12 +149,47 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
 
   const toggleFullscreen = () => {
     if (!containerRef.current) return
-    if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {})
+    if (!isFullscreen) {
+      setIsFullscreen(true)
+      if (containerRef.current.requestFullscreen) {
+        containerRef.current.requestFullscreen().catch(() => {})
+      }
     } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {})
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {})
+      }
+      setIsFullscreen(false)
+      handleResetView()
     }
   }
+
+  // Listen for native fullscreen changes & Escape key
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const isDocFs = !!document.fullscreenElement
+      setIsFullscreen(isDocFs)
+      if (!isDocFs) {
+        handleResetView()
+      }
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen) {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {})
+        }
+        setIsFullscreen(false)
+        handleResetView()
+      }
+    }
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isFullscreen])
 
   // Filter slots for this floor
   const floorSlots = slots.filter(s => s.floorId === floor.id)
@@ -161,8 +197,10 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full overflow-hidden bg-[#111622] rounded-2xl border border-slate-800 shadow-2xl flex flex-col ${className}`}
-      style={{ height }}
+      className={`relative w-full overflow-hidden bg-[#111622] rounded-2xl border border-slate-800 shadow-2xl flex flex-col ${
+        isFullscreen ? 'fixed inset-0 z-[9999] w-screen h-screen !max-w-none !max-h-none rounded-none border-0' : ''
+      } ${className}`}
+      style={{ height: isFullscreen ? '100vh' : height }}
     >
       {/* Top Map Toolbar */}
       <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none z-20 text-xs">
@@ -180,120 +218,134 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
           </span>
         </div>
 
-        {/* Interactive Controls */}
-        <div className="flex items-center gap-2 bg-slate-900/90 backdrop-blur-md p-1.5 rounded-xl border border-slate-700/80 pointer-events-auto shadow-lg">
-          {/* Blueprint Overlay Toggle */}
-          <button
-            onClick={() => setShowBlueprintOverlay(!showBlueprintOverlay)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              showBlueprintOverlay
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-slate-800'
-            }`}
-            title="Toggle original CAD Blueprint overlay"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Blueprint Overlay</span>
-          </button>
-
-          {showBlueprintOverlay && (
-            <input
-              type="range"
-              min="0.1"
-              max="1.0"
-              step="0.05"
-              value={blueprintOpacity}
-              onChange={e => setBlueprintOpacity(parseFloat(e.target.value))}
-              className="w-16 h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
-              title={`Blueprint Opacity: ${Math.round(blueprintOpacity * 100)}%`}
-            />
-          )}
-
-          {/* Toggle Labels */}
-          <button
-            onClick={() => setShowSlotLabels(!showSlotLabels)}
-            className={`p-1.5 rounded-lg transition-all ${
-              showSlotLabels ? 'text-indigo-400 bg-indigo-500/10' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-            }`}
-            title="Toggle Slot Numbers"
-          >
-            {showSlotLabels ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-          </button>
-
-          {/* Toggle Camera Coverage */}
-          <button
-            onClick={() => setShowCameras(!showCameras)}
-            className={`p-1.5 rounded-lg transition-all ${
-              showCameras ? 'text-purple-400 bg-purple-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-            }`}
-            title="Toggle Camera Coverage Cones (CAM-01 - CAM-06)"
-          >
-            <Camera className="w-4 h-4" />
-          </button>
-
-          {/* Toggle Simulated Vehicle Markers */}
-          <button
-            onClick={() => setShowVehicles(!showVehicles)}
-            className={`p-1.5 rounded-lg transition-all ${
-              showVehicles ? 'text-emerald-400 bg-emerald-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-            }`}
-            title="Toggle Moving Vehicle Markers"
-          >
-            <Car className="w-4 h-4" />
-          </button>
-
-          {/* Toggle Navigation Routes */}
-          <button
-            onClick={() => setShowPaths(!showPaths)}
-            className={`p-1.5 rounded-lg transition-all ${
-              showPaths ? 'text-indigo-400 bg-indigo-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-            }`}
-            title="Toggle Navigation Route Paths"
-          >
-            <Navigation className="w-4 h-4" />
-          </button>
-
-          {/* Zoom In */}
-          <button
-            onClick={() => setZoom(z => Math.min(4.0, z * 1.25))}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all"
-            title="Zoom In"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-
-          {/* Zoom Out */}
-          <button
-            onClick={() => setZoom(z => Math.max(0.6, z / 1.25))}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-
-          {/* Reset View */}
-          <button
-            onClick={handleResetView}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all"
-            title="Fit to Screen / Reset"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-
-          {/* Fullscreen */}
+        {/* Right Action Controls: Fullscreen button in standard view, full control panel in Fullscreen */}
+        {!isFullscreen ? (
           <button
             onClick={toggleFullscreen}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all"
-            title="Toggle Fullscreen"
+            className="flex items-center gap-2 bg-slate-900/90 hover:bg-slate-800 text-slate-200 hover:text-white px-3 py-1.5 rounded-xl border border-slate-700/80 hover:border-indigo-500/50 shadow-lg pointer-events-auto transition-all text-xs font-semibold group cursor-pointer"
+            title="Expand to Fullscreen for Zoom, Pan & All Layer Controls"
           >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            <Maximize2 className="w-3.5 h-3.5 text-indigo-400 group-hover:scale-110 transition-transform" />
+            <span>Full Screen</span>
           </button>
-        </div>
+        ) : (
+          <div className="flex items-center gap-2 bg-slate-900/90 backdrop-blur-md p-1.5 rounded-xl border border-slate-700/80 pointer-events-auto shadow-lg animate-in fade-in duration-200">
+            {/* Blueprint Overlay Toggle */}
+            <button
+              onClick={() => setShowBlueprintOverlay(!showBlueprintOverlay)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                showBlueprintOverlay
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Toggle original CAD Blueprint overlay"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Blueprint Overlay</span>
+            </button>
+
+            {showBlueprintOverlay && (
+              <input
+                type="range"
+                min="0.1"
+                max="1.0"
+                step="0.05"
+                value={blueprintOpacity}
+                onChange={e => setBlueprintOpacity(parseFloat(e.target.value))}
+                className="w-16 h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                title={`Blueprint Opacity: ${Math.round(blueprintOpacity * 100)}%`}
+              />
+            )}
+
+            {/* Toggle Labels */}
+            <button
+              onClick={() => setShowSlotLabels(!showSlotLabels)}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                showSlotLabels ? 'text-indigo-400 bg-indigo-500/10' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Toggle Slot Numbers"
+            >
+              {showSlotLabels ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+            </button>
+
+            {/* Toggle Camera Coverage */}
+            <button
+              onClick={() => setShowCameras(!showCameras)}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                showCameras ? 'text-purple-400 bg-purple-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Toggle Camera Coverage Cones (CAM-01 - CAM-06)"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+
+            {/* Toggle Simulated Vehicle Markers */}
+            <button
+              onClick={() => setShowVehicles(!showVehicles)}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                showVehicles ? 'text-emerald-400 bg-emerald-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Toggle Moving Vehicle Markers"
+            >
+              <Car className="w-4 h-4" />
+            </button>
+
+            {/* Toggle Navigation Routes */}
+            <button
+              onClick={() => setShowPaths(!showPaths)}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                showPaths ? 'text-indigo-400 bg-indigo-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Toggle Navigation Route Paths"
+            >
+              <Navigation className="w-4 h-4" />
+            </button>
+
+            {/* Zoom In */}
+            <button
+              onClick={() => setZoom(z => Math.min(4.0, z * 1.25))}
+              className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all cursor-pointer"
+              title="Zoom In"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+
+            {/* Zoom Out */}
+            <button
+              onClick={() => setZoom(z => Math.max(0.6, z / 1.25))}
+              className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all cursor-pointer"
+              title="Zoom Out"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+
+            {/* Reset View */}
+            <button
+              onClick={handleResetView}
+              className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all cursor-pointer"
+              title="Fit to Screen / Reset"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+
+            {/* Exit Fullscreen */}
+            <button
+              onClick={toggleFullscreen}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition-all text-xs font-semibold cursor-pointer shadow-sm"
+              title="Exit Fullscreen (Esc)"
+            >
+              <Minimize2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Exit Full Screen</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* SVG Canvas Area */}
       <div
-        className="w-full h-full flex-1 cursor-grab active:cursor-grabbing select-none"
+        className={`w-full h-full flex-1 select-none ${
+          isFullscreen ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+        }`}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -301,9 +353,10 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
       >
         <svg
           viewBox="0 0 736 434"
+          preserveAspectRatio="xMidYMid meet"
           className="w-full h-full"
           style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transform: isFullscreen ? `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` : 'none',
             transformOrigin: 'center center',
             transition: isDragging ? 'none' : 'transform 0.15s ease-out',
           }}
@@ -886,7 +939,9 @@ export const FloorMapSVG: React.FC<FloorMapSVGProps> = ({
         </div>
 
         <div className="text-[11px] text-slate-500 font-mono hidden md:block">
-          Click slot for properties & actions • Scroll to zoom • Drag to pan
+          {isFullscreen
+            ? 'Click slot for properties & actions • Scroll to zoom • Drag to pan • Esc or Exit Full Screen to return'
+            : 'Click slot for properties & actions • Click Full Screen for zoom, pan & advanced CAD controls'}
         </div>
       </div>
     </div>

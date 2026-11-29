@@ -156,8 +156,8 @@ class AdminDashboardService {
             source: (d.entry_source?.includes('PHYSICAL')
               ? 'PHYSICAL_ANPR'
               : d.entry_source?.includes('MANUAL')
-              ? 'MANUAL'
-              : 'SIMULATED_ANPR') as any,
+                ? 'MANUAL'
+                : 'SIMULATED_ANPR') as any,
             status: (d.session_status || 'CREATED').toUpperCase(),
           }))
         }
