@@ -226,7 +226,7 @@ class IndoorNavigationService {
     addEdge({ from: 'N_SOUTH_CENTER', to: 'RAMP_B1_SOUTH', distanceMeters: 15, isOneWay: false, directionLabel: 'Approach Vehicle Ramp' })
 
     // 8. Connect all 111 Parking Bay Approach Nodes
-    const slots = generateInitialSlots().filter((s) => s.floorId === floorId || floorId === 'B1')
+    const slots = generateInitialSlots().map((s) => ({ ...s, floorId }))
 
     slots.forEach((slot) => {
       const slotNodeId = `SLOT_NODE_${slot.id}`

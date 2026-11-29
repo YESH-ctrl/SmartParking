@@ -33,7 +33,10 @@ class AdminDashboardService {
         // 1. Fetch slots summary
         let slotQuery = supabase.from('parking_slots').select('current_status, is_enabled')
         if (filter?.facilityId) slotQuery = slotQuery.eq('facility_id', filter.facilityId)
-        if (filter?.floorId) slotQuery = slotQuery.eq('floor_id', filter.floorId)
+        if (filter?.floorId) {
+          const resolvedFloorId = filter.floorId === 'B1' ? '00000000-0000-0000-0000-000000000003' : filter.floorId
+          slotQuery = slotQuery.eq('floor_id', resolvedFloorId)
+        }
 
         const { data: slotData, error: slotErr } = await slotQuery
         if (!slotErr && slotData && slotData.length > 0) {

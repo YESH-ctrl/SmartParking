@@ -19,32 +19,6 @@ export const MOCK_FLOORS: ParkingFloor[] = [
       { x: 50, y: 40, label: 'North-West Lift Lobby' },
       { x: 685, y: 40, label: 'North-East Lift Lobby' }
     ]
-  },
-  {
-    id: 'B2',
-    name: 'Floor B2 - Extended Parking',
-    levelNumber: -2,
-    maxClearanceHeight: 2.30,
-    totalSlots: 111,
-    zones: ['EAST', 'NORTH', 'WEST', 'SOUTH', 'CN', 'CS'],
-    entryPoint: { x: 645, y: 395, label: 'Ramp Entry from B1' },
-    exitPoint: { x: 95, y: 395, label: 'Ramp Exit' },
-    elevatorPoints: [
-      { x: 367, y: 178, label: 'Central Mall Atrium Lift' }
-    ]
-  },
-  {
-    id: 'B3',
-    name: 'Floor B3 - High Clearance & Economy',
-    levelNumber: -3,
-    maxClearanceHeight: 2.70,
-    totalSlots: 111,
-    zones: ['EAST', 'NORTH', 'WEST', 'SOUTH', 'CN', 'CS'],
-    entryPoint: { x: 645, y: 395, label: 'Ramp Entry from B2' },
-    exitPoint: { x: 95, y: 395, label: 'Ramp Exit to Street' },
-    elevatorPoints: [
-      { x: 367, y: 178, label: 'Central Mall Atrium Lift' }
-    ]
   }
 ]
 
@@ -60,7 +34,7 @@ export const MOCK_ZONES: ParkingZone[] = [
 export function generateInitialSlots(): ParkingSlot[] {
   const slots: ParkingSlot[] = []
   const now = new Date().toISOString()
-  const floors: Array<'B1' | 'B2' | 'B3'> = ['B1', 'B2', 'B3']
+  const floors: Array<'B1'> = ['B1']
 
   floors.forEach(floorId => {
 
@@ -79,10 +53,10 @@ export function generateInitialSlots(): ParkingSlot[] {
       const currentVehicleCategory: VehicleCategory | null = null
       const outOfServiceReason: string | undefined = undefined
 
-      // Dimensions based on slot type
+      // Dimensions based on slot type (Floor B1 clearance = 2.40m)
       let length = 5.0
       let width = 2.5
-      let height = floorId === 'B3' ? 2.70 : 2.40
+      let height = 2.40
 
       if (b.type === 'TWO_WHEELER') {
         length = 2.3; width = 1.1;
@@ -105,7 +79,7 @@ export function generateInitialSlots(): ParkingSlot[] {
 
       const dx = Math.abs(b.x - 645)
       const dy = Math.abs(b.y - 395)
-      const entryDistanceMeters = Math.max(8, Math.round(Math.hypot(dx, dy) * 0.14) + (floorId === 'B2' ? 50 : floorId === 'B3' ? 100 : 0))
+      const entryDistanceMeters = Math.max(8, Math.round(Math.hypot(dx, dy) * 0.14))
 
       const hasEvCharging = ["10", "11", "12", "13", "70", "71", "94", "95"].includes(numStr)
 

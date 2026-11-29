@@ -156,11 +156,18 @@ function saveToStorage<T>(key: string, data: T): void {
   }
 }
 
-// Ensure full 111-slot initial load
+// Ensure full 111-slot initial load matching authoritative CAD blueprint
 const initialSlotsLoaded = (() => {
   const stored = loadFromStorage<ParkingSlot[]>(STORAGE_KEYS.SLOTS, [])
-  if (stored && stored.length >= 111) {
+  if (stored && stored.length === 111) {
     return stored
+  }
+  if (stored && stored.length > 111) {
+    const b1Only = stored.filter(s => s.floorId === 'B1')
+    if (b1Only.length === 111) {
+      saveToStorage(STORAGE_KEYS.SLOTS, b1Only)
+      return b1Only
+    }
   }
   const fresh = generateInitialSlots()
   saveToStorage(STORAGE_KEYS.SLOTS, fresh)
@@ -1188,13 +1195,13 @@ export const useParkingStore = create<ParkingState>((set, get) => ({
       simulatedVehicles: st.simulatedVehicles.map(veh =>
         veh.id === vehicleId
           ? {
-              ...veh,
-              route: exitRoute,
-              routeProgress: 0.0,
-              currentPos: initialPos,
-              status: 'MOVING_TO_EXIT',
-              isPaused: false,
-            }
+            ...veh,
+            route: exitRoute,
+            routeProgress: 0.0,
+            currentPos: initialPos,
+            status: 'MOVING_TO_EXIT',
+            isPaused: false,
+          }
           : veh
       ),
     }))

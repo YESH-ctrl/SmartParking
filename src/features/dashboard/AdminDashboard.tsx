@@ -121,13 +121,18 @@ export const AdminDashboard: React.FC = () => {
     setRecentAlerts(updated)
   }
 
-  // Exact KPIs computed from store / database
-  const totalSlots = slots.length > 0 ? slots.length : (kpis?.totalCapacity || 111)
-  const availableSlots = slots.length > 0 ? slots.filter(s => s.status === 'FREE').length : (kpis?.availableSlots || 98)
-  const allocatedSlots = slots.length > 0 ? slots.filter(s => s.status === 'RESERVED').length : (kpis?.allocatedSlots || 5)
-  const occupiedSlots = slots.length > 0 ? slots.filter(s => s.status === 'OCCUPIED').length : (kpis?.occupiedSlots || 6)
-  const unavailableSlots = slots.length > 0 ? slots.filter(s => !s.isEnabled || s.status === 'OUT_OF_SERVICE' || s.status === 'RELEASING').length : (kpis?.temporarilyUnavailableSlots || 2)
-  const verificationRequired = slots.length > 0 ? slots.filter(s => s.status === 'PENDING_VERIFICATION').length : 0
+  // Exact KPIs computed from store / database filtered by selected floor
+  const currentFloorSlots = useMemo(() => {
+    if (!selectedFloor || selectedFloor === 'ALL') return slots
+    return slots.filter(s => s.floorId === selectedFloor || s.floorId.includes('0003'))
+  }, [slots, selectedFloor])
+
+  const totalSlots = currentFloorSlots.length > 0 ? currentFloorSlots.length : (kpis?.totalCapacity || 111)
+  const availableSlots = currentFloorSlots.length > 0 ? currentFloorSlots.filter(s => s.status === 'FREE').length : (kpis?.availableSlots ?? 111)
+  const allocatedSlots = currentFloorSlots.length > 0 ? currentFloorSlots.filter(s => s.status === 'RESERVED').length : (kpis?.allocatedSlots ?? 0)
+  const occupiedSlots = currentFloorSlots.length > 0 ? currentFloorSlots.filter(s => s.status === 'OCCUPIED').length : (kpis?.occupiedSlots ?? 0)
+  const unavailableSlots = currentFloorSlots.length > 0 ? currentFloorSlots.filter(s => !s.isEnabled || s.status === 'OUT_OF_SERVICE' || s.status === 'RELEASING').length : (kpis?.temporarilyUnavailableSlots ?? 0)
+  const verificationRequired = currentFloorSlots.length > 0 ? currentFloorSlots.filter(s => s.status === 'PENDING_VERIFICATION').length : 0
   
   const operationalSlots = Math.max(1, totalSlots - unavailableSlots)
   const occupancyPercentage = Math.round((occupiedSlots / operationalSlots) * 100)
@@ -206,8 +211,11 @@ export const AdminDashboard: React.FC = () => {
               onChange={(e) => setSelectedFloor(e.target.value)}
               className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 font-bold text-slate-800"
             >
-              <option value="B1">Basement 1 (CAD Blueprint - 111 Bays)</option>
-              <option value="B2">Basement 2 (Overflow)</option>
+              {floors.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} ({f.totalSlots} Bays)
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -330,7 +338,7 @@ export const AdminDashboard: React.FC = () => {
             {floors.length > 0 && (
               <FloorMapSVG
                 floor={floors.find((f) => f.id === selectedFloor) || floors[0]}
-                slots={slots}
+                slots={currentFloorSlots}
                 interactive={false}
               />
             )}
