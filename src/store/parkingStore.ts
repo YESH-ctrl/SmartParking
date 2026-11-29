@@ -124,6 +124,8 @@ interface ParkingState {
   stepVehicleMovement: (vehicleId: string, deltaProgress: number) => void
   confirmVehicleArrivalManually: (vehicleId: string) => void
   triggerVehicleExit: (vehicleId: string) => void
+  departVehicleInstantly: (vehicleId: string) => void
+  departAllVehicles: () => void
   clearSimulatedVehicles: () => void
   spawnMultiVehicleScenario: (count?: number) => Promise<Array<{ success: boolean; vehicle?: SimulatedVehicle; error?: string }>>
 
@@ -1118,12 +1120,13 @@ export const useParkingStore = create<ParkingState>((set, get) => ({
           state.processVehicleExit(v.ticketId, 'FASTAG')
         }
 
+        // Immediately release the slot so it can be re-allocated
+        if (v.allocatedSlotId) {
+          state.updateSlotStatus(v.allocatedSlotId, 'FREE', 'Vehicle completed exit gate clearance')
+        }
+
         set(st => ({
-          simulatedVehicles: st.simulatedVehicles.map(veh =>
-            veh.id === vehicleId
-              ? { ...veh, routeProgress: 1.0, currentPos: nextPos, status: 'EXITED', isPaused: true }
-              : veh
-          ),
+          simulatedVehicles: st.simulatedVehicles.filter(veh => veh.id !== vehicleId),
         }))
         return
       }
@@ -1197,8 +1200,88 @@ export const useParkingStore = create<ParkingState>((set, get) => ({
     }))
   },
 
+  departVehicleInstantly: (vehicleId: string) => {
+    const state = get()
+    const v = state.simulatedVehicles.find(item => item.id === vehicleId)
+    if (!v) return
+
+    // Immediately free the associated slot
+    const freedSlots = state.slots.map(s => {
+      if (s.id === v.allocatedSlotId) {
+        return {
+          ...s,
+          status: 'FREE' as ParkingSlotStatus,
+          currentTicketId: null,
+          currentSessionId: null,
+          currentVehicleReg: null,
+          currentVehicleCategory: null,
+          lastStatusChangeTime: new Date().toISOString(),
+        }
+      }
+      return s
+    })
+
+    saveToStorage(STORAGE_KEYS.SLOTS, freedSlots)
+
+    set(st => ({
+      slots: freedSlots,
+      simulatedVehicles: st.simulatedVehicles.filter(veh => veh.id !== vehicleId),
+    }))
+
+    eventBus.publish('SLOT_RELEASED', { slotId: v.allocatedSlotId, vehiclePlate: v.registrationNumber }, 'SIMULATION_CONTROLLER')
+  },
+
+  departAllVehicles: () => {
+    const state = get()
+    const allocatedSlotIds = new Set(state.simulatedVehicles.map(v => v.allocatedSlotId))
+
+    const freedSlots = state.slots.map(s => {
+      if (allocatedSlotIds.has(s.id) || s.status === 'RESERVED' || s.status === 'OCCUPIED' || s.status === 'RELEASING') {
+        return {
+          ...s,
+          status: 'FREE' as ParkingSlotStatus,
+          currentTicketId: null,
+          currentSessionId: null,
+          currentVehicleReg: null,
+          currentVehicleCategory: null,
+          lastStatusChangeTime: new Date().toISOString(),
+        }
+      }
+      return s
+    })
+
+    saveToStorage(STORAGE_KEYS.SLOTS, freedSlots)
+
+    set({
+      slots: freedSlots,
+      simulatedVehicles: [],
+    })
+
+    eventBus.publish('SLOT_STATUS_CHANGED', { count: state.simulatedVehicles.length }, 'SIMULATION_CONTROLLER')
+  },
+
   clearSimulatedVehicles: () => {
-    set({ simulatedVehicles: [] })
+    const state = get()
+    const allocatedSlotIds = new Set(state.simulatedVehicles.map(v => v.allocatedSlotId))
+    const freedSlots = state.slots.map(s => {
+      if (allocatedSlotIds.has(s.id)) {
+        return {
+          ...s,
+          status: 'FREE' as ParkingSlotStatus,
+          currentTicketId: null,
+          currentSessionId: null,
+          currentVehicleReg: null,
+          currentVehicleCategory: null,
+          lastStatusChangeTime: new Date().toISOString(),
+        }
+      }
+      return s
+    })
+    saveToStorage(STORAGE_KEYS.SLOTS, freedSlots)
+    set({
+      slots: freedSlots,
+      simulatedVehicles: [],
+    })
   },
 
   spawnMultiVehicleScenario: async (count = 5) => {

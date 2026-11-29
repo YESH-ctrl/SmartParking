@@ -18,6 +18,7 @@ class VehiclePurpose(str, Enum):
     AMBULANCE = "AMBULANCE"
     SERVICE = "SERVICE"
     EMERGENCY = "EMERGENCY"
+    ACCESSIBLE = "ACCESSIBLE"
 
 
 class ParkingCategory(str, Enum):

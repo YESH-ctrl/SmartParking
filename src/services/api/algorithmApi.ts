@@ -190,27 +190,120 @@ export const algorithmApi = {
     }
   },
 
-  // 3. Run single vehicle simulation with high-fidelity client fallback for Vercel
+  // 3. Run single vehicle simulation with high-fidelity dynamic allocation fallback for Vercel
   async simulateAllocation(
     vehicle: VehicleRequestPayload,
     algorithm: string = 'weighted_multi_objective',
-    weights?: Record<string, number>
+    weights?: Record<string, number>,
+    occupiedSlotIds?: string[]
   ): Promise<AllocationDecisionPayload> {
     try {
       const res = await apiClient.post('/api/parking/algorithms/simulate', {
         vehicle,
         algorithm,
         weights,
+        occupied_slot_ids: occupiedSlotIds || [],
       })
       return res.data
     } catch {
-      // High-fidelity fallback for cloud deployments (Vercel)
+      // High-fidelity dynamic allocation fallback for cloud deployments (Vercel)
+      const occupiedNorm = new Set(
+        (occupiedSlotIds || []).map((id) =>
+          id
+            .replace(/^CAD_B1_|^B1-|^CS0*|^CS/i, '')
+            .replace(/^0+/, '')
+            .toLowerCase()
+        )
+      )
+
       const isAmbulance = vehicle.purpose === 'AMBULANCE' || vehicle.is_emergency
       const isAccessible = Boolean(vehicle.is_accessible) || (vehicle.purpose as string) === 'ACCESSIBLE'
       const isDoctor = vehicle.purpose === 'DOCTOR'
 
-      const slotCode = isAmbulance ? 'B1-01' : isAccessible ? 'B1-15' : isDoctor ? 'B1-04' : 'B1-21'
-      const slotId = isAmbulance ? 'CAD_B1_01' : isAccessible ? 'CAD_B1_15' : isDoctor ? 'CAD_B1_04' : 'CAD_B1_21'
+      // Defined hospital candidate bay pools
+      const emergencyBayNums = ['1', '2', '3']
+      const doctorBayNums = ['4', '5', '6', '7', '8', '9', '10', '11']
+      const accessibleBayNums = ['15', '16', '17', '18']
+      const generalBayNums: string[] = []
+      for (let i = 21; i <= 111; i++) {
+        generalBayNums.push(String(i))
+      }
+
+      let chosenNum: string | null = null
+      let chosenCategory = 'GENERAL'
+      let chosenZone = 'GENERAL'
+      let isOversized = false
+
+      if (isAmbulance) {
+        chosenCategory = 'AMBULANCE'
+        chosenZone = 'EMERGENCY'
+        isOversized = true
+        // Find first free emergency bay
+        for (const num of emergencyBayNums) {
+          if (!occupiedNorm.has(num)) {
+            chosenNum = num
+            break
+          }
+        }
+      } else if (isAccessible) {
+        chosenCategory = 'ACCESSIBLE'
+        chosenZone = 'ACCESSIBLE'
+        for (const num of accessibleBayNums) {
+          if (!occupiedNorm.has(num)) {
+            chosenNum = num
+            break
+          }
+        }
+      } else if (isDoctor) {
+        chosenCategory = 'STAFF'
+        chosenZone = 'STAFF'
+        for (const num of doctorBayNums) {
+          if (!occupiedNorm.has(num)) {
+            chosenNum = num
+            break
+          }
+        }
+      }
+
+      // If no dedicated bay or if general vehicle, pick next free general bay
+      if (!chosenNum) {
+        for (const num of generalBayNums) {
+          if (!occupiedNorm.has(num)) {
+            chosenNum = num
+            chosenCategory = 'GENERAL'
+            chosenZone = 'MAIN'
+            break
+          }
+        }
+      }
+
+      // If still no slot found, facility or dedicated zone is full
+      if (!chosenNum) {
+        const fullZone = isAmbulance ? 'Emergency Trauma' : isAccessible ? 'Wheelchair Accessible' : isDoctor ? 'Doctor / Staff' : 'General'
+        return {
+          execution_id: `EXEC-VCL-${Date.now()}`,
+          algorithm_name: algorithm === 'hospital_policy' ? 'Hospital Emergency Policy Allocator' :
+            algorithm === 'best_fit' ? 'Best Fit (Snug Fit & Waste Minimization)' :
+            algorithm === 'nearest_feasible' ? 'Nearest Feasible (Shortest Walking Distance)' :
+            'Dynamic Multi-Objective Allocator',
+          algorithm_version: '2.4.0',
+          timestamp: new Date().toISOString(),
+          mode: 'cloud_simulation',
+          vehicle_request: vehicle,
+          selected_slot: null as any,
+          success: false,
+          total_candidates: 111,
+          eligible_candidates: 0,
+          rejected_candidates: 111,
+          rejection_reason: `All ${fullZone} parking bays are currently occupied. Cannot assign vehicle without freeing an existing slot.`,
+          candidate_evaluations: [],
+          execution_duration_ms: 8.5,
+        }
+      }
+
+      const paddedNum = chosenNum.padStart(2, '0')
+      const slotCode = `B1-${paddedNum}`
+      const slotId = `CAD_B1_${paddedNum}`
 
       return {
         execution_id: `EXEC-VCL-${Date.now()}`,
@@ -227,36 +320,36 @@ export const algorithmApi = {
           id: slotId,
           slot_code: slotCode,
           floor_id: 'B1',
-          zone_id: isAmbulance ? 'EMERGENCY' : isAccessible ? 'ACCESSIBLE' : 'GENERAL',
-          parking_category: isAmbulance ? 'AMBULANCE' : isAccessible ? 'ACCESSIBLE' : 'GENERAL',
-          slot_type: isAmbulance ? 'OVERSIZED' : 'STANDARD',
-          length_mm: isAmbulance ? 6500 : 5000,
-          width_mm: isAmbulance ? 3000 : 2500,
+          zone_id: chosenZone,
+          parking_category: chosenCategory,
+          slot_type: isOversized ? 'OVERSIZED' : 'STANDARD',
+          length_mm: isOversized ? 6500 : 5000,
+          width_mm: isOversized ? 3000 : 2500,
           height_clearance_mm: 2700,
           current_status: 'available',
         },
         success: true,
         total_candidates: 111,
-        eligible_candidates: isAmbulance ? 2 : isAccessible ? 4 : 85,
-        rejected_candidates: isAmbulance ? 109 : isAccessible ? 107 : 26,
+        eligible_candidates: Math.max(1, 111 - occupiedNorm.size),
+        rejected_candidates: occupiedNorm.size,
         candidate_evaluations: [
           {
             slot_id: slotId,
             slot_code: slotCode,
             floor_id: 'B1',
-            zone_id: 'MAIN',
-            parking_category: isAmbulance ? 'AMBULANCE' : isAccessible ? 'ACCESSIBLE' : 'GENERAL',
-            slot_type: isAmbulance ? 'OVERSIZED' : 'STANDARD',
+            zone_id: chosenZone,
+            parking_category: chosenCategory,
+            slot_type: isOversized ? 'OVERSIZED' : 'STANDARD',
             is_compatible: true,
             rejection_reasons: [],
-            route_distance_meters: isAmbulance ? 18.5 : 24.2,
-            walking_distance_meters: isAmbulance ? 8.4 : 14.0,
-            capacity_waste_sqm: 1.8,
-            congestion_score: 12.0,
+            route_distance_meters: 15.0 + parseInt(chosenNum, 10) * 0.4,
+            walking_distance_meters: 8.0 + parseInt(chosenNum, 10) * 0.3,
+            capacity_waste_sqm: isOversized ? 2.5 : 1.8,
+            congestion_score: 10.0,
             zone_imbalance_score: 5.0,
             suitability_score: 96.0,
-            total_score: 96.8,
-            score_breakdown: { distance: 98, snug_fit: 95, reachability: 97 },
+            total_score: 95.5,
+            score_breakdown: { distance: 95, snug_fit: 96, reachability: 98 },
             is_selected: true,
           },
           {
@@ -266,8 +359,8 @@ export const algorithmApi = {
             zone_id: 'MAIN',
             parking_category: 'ACCESSIBLE',
             slot_type: 'STANDARD',
-            is_compatible: !isAmbulance,
-            rejection_reasons: isAmbulance ? ['DISQUALIFIED: Slot is strictly reserved for Wheelchair / Mobility Patients.'] : [],
+            is_compatible: isAccessible,
+            rejection_reasons: isAccessible ? [] : ['DISQUALIFIED: Slot is strictly reserved for Wheelchair / Mobility Patients.'],
             route_distance_meters: 35.0,
             walking_distance_meters: 14.0,
             capacity_waste_sqm: 3.2,

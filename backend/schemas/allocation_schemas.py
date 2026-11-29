@@ -16,6 +16,7 @@ class SimulationRequest(BaseModel):
     vehicle: VehicleRequest
     algorithm: str = Field(default="weighted_multi_objective", description="Algorithm key or 'auto'")
     weights: Optional[Dict[str, float]] = None
+    occupied_slot_ids: Optional[List[str]] = Field(default_factory=list, description="Currently occupied or reserved slot IDs/codes")
 
 
 class CompareRequest(BaseModel):

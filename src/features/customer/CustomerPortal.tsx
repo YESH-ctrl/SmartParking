@@ -77,8 +77,8 @@ export const CustomerPortal: React.FC = () => {
 
     const found = tickets.find(
       t => t.token.toLowerCase() === manualTokenInput.trim().toLowerCase() ||
-           t.ticketNumber.toLowerCase() === manualTokenInput.trim().toLowerCase() ||
-           t.registrationNumber?.toLowerCase() === manualTokenInput.trim().toLowerCase()
+        t.ticketNumber.toLowerCase() === manualTokenInput.trim().toLowerCase() ||
+        t.registrationNumber?.toLowerCase() === manualTokenInput.trim().toLowerCase()
     )
 
     if (found) {
@@ -173,7 +173,7 @@ export const CustomerPortal: React.FC = () => {
 
   return (
     <div className="max-w-md mx-auto py-4 px-4 sm:px-0 space-y-5">
-      
+
       {/* Top Mobile Bar */}
       <div className="text-center space-y-1">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full text-xs font-semibold border border-emerald-200">
@@ -238,7 +238,7 @@ export const CustomerPortal: React.FC = () => {
       ) : (
         /* ================= TICKET ACTIVE VIEW ================= */
         <div className="space-y-4">
-          
+
           {/* Main Hero Slot Card */}
           <div className="bg-gradient-to-br from-slate-900 via-navy-900 to-slate-950 text-white p-6 rounded-3xl shadow-xl border border-slate-800 text-center relative overflow-hidden">
             <div className="flex items-center justify-between text-xs text-slate-300 pb-3 border-b border-slate-800/80">
@@ -452,11 +452,10 @@ export const CustomerPortal: React.FC = () => {
                             key={m}
                             type="button"
                             onClick={() => setSelectedPayMethod(m)}
-                            className={`p-2 rounded-xl text-xs font-bold text-center border transition-all ${
-                              selectedPayMethod === m
+                            className={`p-2 rounded-xl text-xs font-bold text-center border transition-all ${selectedPayMethod === m
                                 ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-xs'
                                 : 'bg-slate-50 border-slate-200 text-slate-600'
-                            }`}
+                              }`}
                           >
                             {m}
                           </button>

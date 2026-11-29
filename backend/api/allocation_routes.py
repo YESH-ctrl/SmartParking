@@ -24,6 +24,7 @@ def simulate_allocation(req: SimulationRequest) -> Dict[str, Any]:
         vehicle=req.vehicle,
         algorithm_key=req.algorithm,
         weights=req.weights,
+        occupied_slot_ids=req.occupied_slot_ids,
     )
     result = decision.model_dump()
     EXECUTION_HISTORY.insert(0, {

@@ -89,11 +89,32 @@ class ParkingAllocationService:
         algorithm_key: str = "weighted_multi_objective",
         weights: Optional[Dict[str, float]] = None,
         inventory_override: Optional[List[ParkingSlotData]] = None,
+        occupied_slot_ids: Optional[List[str]] = None,
     ) -> AllocationDecision:
         """
         Runs allocation simulation or recommendation using live database inventory.
         """
         inventory = inventory_override if inventory_override is not None else cls.fetch_live_inventory()
+
+        # Mark occupied slots so algorithms never assign already occupied or reserved bays
+        if occupied_slot_ids:
+            occupied_set = {str(sid).strip().lower() for sid in occupied_slot_ids if sid}
+            for slot in inventory:
+                # Check id, slot_code, and slot_number
+                s_id = str(slot.id).lower()
+                s_code = str(slot.slot_code).lower()
+                s_num = str(slot.slot_number).lower()
+                s_cad = f"cad_b1_{slot.slot_number.zfill(2) if slot.slot_number.isdigit() else slot.slot_number}".lower()
+                s_b1 = f"b1-{slot.slot_number.zfill(2) if slot.slot_number.isdigit() else slot.slot_number}".lower()
+
+                if (
+                    s_id in occupied_set
+                    or s_code in occupied_set
+                    or s_num in occupied_set
+                    or s_cad in occupied_set
+                    or s_b1 in occupied_set
+                ):
+                    slot.current_status = "occupied"
 
         # Handle Mode B: Auto Strategy Selector
         selector_info = None

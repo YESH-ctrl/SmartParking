@@ -38,6 +38,8 @@ import {
   Shield,
   Stethoscope,
   HeartPulse,
+  LogOut,
+  Trash2,
   Accessibility,
   BatteryCharging,
   AlertOctagon,
@@ -359,6 +361,8 @@ export const SimulationCentrePage: React.FC = () => {
     startVehicleMovement,
     confirmVehicleArrivalManually,
     triggerVehicleExit,
+    departVehicleInstantly,
+    departAllVehicles,
     clearSimulatedVehicles,
     spawnMultiVehicleScenario,
     updateSlotStatus,
@@ -514,8 +518,13 @@ export const SimulationCentrePage: React.FC = () => {
       entry_point: 'ENTRY_MAIN',
     }
 
+    // Collect all slots that are currently occupied, reserved, or releasing
+    const occupiedSlotIds = slots
+      .filter((s) => s.status !== 'FREE')
+      .map((s) => s.id)
+
     try {
-      const decision = await algorithmApi.simulateAllocation(payload, selectedAlgoCode)
+      const decision = await algorithmApi.simulateAllocation(payload, selectedAlgoCode, undefined, occupiedSlotIds)
 
       if (decision.success && decision.selected_slot) {
         const slotId = decision.selected_slot.id
@@ -530,6 +539,10 @@ export const SimulationCentrePage: React.FC = () => {
           false,
           slotId
         )
+
+        // Generate next plate for subsequent simulated arrival
+        const nextPlateNum = Math.floor(1000 + Math.random() * 9000)
+        setCustomPlate(`TS-09-KA-${nextPlateNum}`)
 
         if (spawnRes.success && spawnRes.vehicle) {
           startVehicleMovement(spawnRes.vehicle.id)
@@ -603,18 +616,34 @@ export const SimulationCentrePage: React.FC = () => {
 
     try {
       if (inc.id === 'INC-01') {
-        // Code Blue Ambulance: Target Ambulance Bay B1-01
-        const ambSlot = slots.find((s) => s.slotNumber === '1' || s.id.includes('CS01') || s.type === 'OVERSIZED') || slots[0]
-        const res = await spawnSimulatedVehicle('VAN', { length: 5.4, width: 2.1, height: 2.3 }, 'TS-09-AMB-108', '#dc2626', false, ambSlot.id)
+        // Code Blue Ambulance: Find first available FREE Emergency/Trauma bay
+        const ambSlot = slots.find(
+          (s) => s.status === 'FREE' && (['1', '2', '3'].includes(s.slotNumber) || s.type === 'OVERSIZED')
+        )
+
+        if (!ambSlot) {
+          logMessage('INC-01 REJECTED: All Emergency Trauma bays (B1-01, B1-02, B1-03) are currently OCCUPIED! You must free an ambulance bay before another emergency vehicle can be assigned.')
+          setIncidentStatusMap((prev) => ({
+            ...prev,
+            [inc.id]: { status: 'FAILED', result: 'All Trauma Bays (B1-01 to B1-03) are OCCUPIED. Depart an ambulance first.' },
+          }))
+          return
+        }
+
+        const ambCount = simulatedVehicles.filter(v => v.category === 'VAN' || v.registrationNumber.includes('AMB')).length
+        const ambPlate = `TS-09-AMB-${108 + ambCount}`
+        const res = await spawnSimulatedVehicle('VAN', { length: 5.4, width: 2.1, height: 2.3 }, ambPlate, '#dc2626', false, ambSlot.id)
         if (res.success && res.vehicle) {
           startVehicleMovement(res.vehicle.id)
           setSelectedSimVehicle(res.vehicle)
         }
 
+        const bayLabel = ambSlot.slotNumber ? `Bay B1-${ambSlot.slotNumber.padStart(2, '0')}` : ambSlot.id
+
         setLastDecisionData({
           algorithmUsed: 'Hospital Emergency Policy Allocator',
-          slotCode: ambSlot.slotNumber ? `Bay B1-${ambSlot.slotNumber.padStart(2, '0')} (Trauma Bay #1)` : ambSlot.id,
-          vehiclePlate: 'TS-09-AMB-108',
+          slotCode: `${bayLabel} (Trauma Bay #${ambSlot.slotNumber || '1'})`,
+          vehiclePlate: ambPlate,
           category: 'VAN',
           purpose: 'AMBULANCE',
           priorityTier: 'Tier 1 (Critical Emergency)',
@@ -624,10 +653,10 @@ export const SimulationCentrePage: React.FC = () => {
           distanceScore: 100.0,
           navigationScore: 99.0,
           clearanceMm: { frontBack: 1100, lateral: 520, overhead: 550 },
-          reason: 'Emergency Ambulance successfully allocated Dedicated Trauma Bay B1-01 directly adjacent to Emergency Care Corridor with 0-delay route guidance.',
+          reason: `Emergency Ambulance successfully allocated free ${bayLabel} directly adjacent to Emergency Care Corridor with 0-delay route guidance.`,
           winningFactors: [
             'Tier 1 Emergency pre-emption overrode general parking queue',
-            'Dedicated ambulance bay within 8m of emergency resuscitation core',
+            `Dedicated ambulance bay ${bayLabel} within 8m of emergency resuscitation core`,
             'Height 2.30m and width 2.10m verified with spatial clearance guardrails',
             'Emergency corridor route guidance active with priority traffic clearance',
           ],
@@ -643,23 +672,39 @@ export const SimulationCentrePage: React.FC = () => {
 
         setIncidentStatusMap((prev) => ({
           ...prev,
-          [inc.id]: { status: 'PASSED', result: `Allocated Trauma Bay ${ambSlot.slotNumber || ambSlot.id}. 0-delay emergency response active.` },
+          [inc.id]: { status: 'PASSED', result: `Allocated free Trauma ${bayLabel}. 0-delay emergency response active.` },
         }))
-        logMessage(`INC-01 SUCCESS: Ambulance assigned bay ${ambSlot.slotNumber || ambSlot.id}. Route live on CAD map.`)
+        logMessage(`INC-01 SUCCESS: Ambulance assigned free ${bayLabel}. Route live on CAD map.`)
 
       } else if (inc.id === 'INC-02') {
-        // Wheelchair Accessible Patient: Target Bay B1-15 near Elevator Core A
-        const accSlot = slots.find((s) => s.isAccessible || s.slotNumber === '15') || slots[14] || slots[0]
-        const res = await spawnSimulatedVehicle('COMPACT_SUV', { length: 4.2, width: 1.8, height: 1.6 }, 'TS-09-ACC-2024', '#059669', false, accSlot.id)
+        // Wheelchair Accessible Patient: Find first FREE Accessible bay near Elevator Core
+        const accSlot = slots.find(
+          (s) => s.status === 'FREE' && (['15', '16', '17', '18'].includes(s.slotNumber) || s.isAccessible)
+        )
+
+        if (!accSlot) {
+          logMessage('INC-02 REJECTED: All Wheelchair Accessible Bays (B1-15 to B1-18) are currently OCCUPIED! Please free an accessible bay first.')
+          setIncidentStatusMap((prev) => ({
+            ...prev,
+            [inc.id]: { status: 'FAILED', result: 'All Accessible Bays (B1-15 to B1-18) are OCCUPIED. Depart a vehicle first.' },
+          }))
+          return
+        }
+
+        const accCount = simulatedVehicles.filter(v => v.registrationNumber.includes('ACC')).length
+        const accPlate = `TS-09-ACC-${2024 + accCount}`
+        const res = await spawnSimulatedVehicle('COMPACT_SUV', { length: 4.2, width: 1.8, height: 1.6 }, accPlate, '#059669', false, accSlot.id)
         if (res.success && res.vehicle) {
           startVehicleMovement(res.vehicle.id)
           setSelectedSimVehicle(res.vehicle)
         }
 
+        const bayLabel = accSlot.slotNumber ? `Bay B1-${accSlot.slotNumber.padStart(2, '0')}` : accSlot.id
+
         setLastDecisionData({
           algorithmUsed: 'Weighted Multi-Objective (Accessibility Weighted)',
-          slotCode: accSlot.slotNumber ? `B1-${accSlot.slotNumber}` : accSlot.id,
-          vehiclePlate: 'TS-09-ACC-2024',
+          slotCode: bayLabel,
+          vehiclePlate: accPlate,
           category: 'COMPACT_SUV',
           purpose: 'ACCESSIBLE',
           priorityTier: 'Tier 2 (High Accessibility)',
@@ -669,7 +714,7 @@ export const SimulationCentrePage: React.FC = () => {
           distanceScore: 98.5,
           navigationScore: 97.0,
           clearanceMm: { frontBack: 800, lateral: 650, overhead: 800 },
-          reason: 'Allocated Wide Accessible Bay B1-15 with 650mm door buffer and step-free walking proximity (14m) to Elevator Core A.',
+          reason: `Allocated Wide Accessible ${bayLabel} with 650mm door buffer and step-free walking proximity (14m) to Elevator Core A.`,
           winningFactors: [
             'Wheelchair side-ramp requirement met with 650mm lateral clearance buffer',
             'Walking distance to Elevator Core A is only 14 meters (zero staircases)',
@@ -687,23 +732,39 @@ export const SimulationCentrePage: React.FC = () => {
 
         setIncidentStatusMap((prev) => ({
           ...prev,
-          [inc.id]: { status: 'PASSED', result: `Allocated Accessible Bay ${accSlot.slotNumber || accSlot.id} (650mm lateral door clearance).` },
+          [inc.id]: { status: 'PASSED', result: `Allocated free Accessible ${bayLabel} (650mm lateral door clearance).` },
         }))
-        logMessage(`INC-02 SUCCESS: Accessible Bay assigned with 650mm door clearance.`)
+        logMessage(`INC-02 SUCCESS: Accessible ${bayLabel} assigned with 650mm door clearance.`)
 
       } else if (inc.id === 'INC-03') {
-        // On-Call Surgeon Arrival: Target protected Staff/Doctor bay
-        const docSlot = slots.find((s) => s.slotNumber === '4' || s.slotNumber === '5') || slots[3] || slots[0]
-        const res = await spawnSimulatedVehicle('SEDAN', { length: 4.6, width: 1.8, height: 1.5 }, 'TS-09-DOC-9900', '#4f46e5', false, docSlot.id)
+        // On-Call Surgeon Arrival: Find first FREE Staff/Doctor bay
+        const docSlot = slots.find(
+          (s) => s.status === 'FREE' && ['4', '5', '6', '7', '8', '9', '10', '11'].includes(s.slotNumber)
+        )
+
+        if (!docSlot) {
+          logMessage('INC-03 REJECTED: All Doctor & Medical Staff Reserve Bays are currently OCCUPIED! Please free a doctor bay first.')
+          setIncidentStatusMap((prev) => ({
+            ...prev,
+            [inc.id]: { status: 'FAILED', result: 'All Doctor Reserve Bays (B1-04 to B1-11) are OCCUPIED. Free a staff bay first.' },
+          }))
+          return
+        }
+
+        const docCount = simulatedVehicles.filter(v => v.registrationNumber.includes('DOC')).length
+        const docPlate = `TS-09-DOC-${9900 + docCount}`
+        const res = await spawnSimulatedVehicle('SEDAN', { length: 4.6, width: 1.8, height: 1.5 }, docPlate, '#4f46e5', false, docSlot.id)
         if (res.success && res.vehicle) {
           startVehicleMovement(res.vehicle.id)
           setSelectedSimVehicle(res.vehicle)
         }
 
+        const bayLabel = docSlot.slotNumber ? `Bay B1-${docSlot.slotNumber.padStart(2, '0')}` : docSlot.id
+
         setLastDecisionData({
           algorithmUsed: 'Hospital Policy Allocator (Doctor Reserve Guard)',
-          slotCode: docSlot.slotNumber ? `B1-${docSlot.slotNumber}` : docSlot.id,
-          vehiclePlate: 'TS-09-DOC-9900',
+          slotCode: bayLabel,
+          vehiclePlate: docPlate,
           category: 'SEDAN',
           purpose: 'DOCTOR',
           priorityTier: 'Tier 3 (Staff / Doctor Reserve)',
@@ -713,9 +774,9 @@ export const SimulationCentrePage: React.FC = () => {
           distanceScore: 97.0,
           navigationScore: 95.0,
           clearanceMm: { frontBack: 500, lateral: 360, overhead: 900 },
-          reason: 'Surgeon Dr. Mehta directed to protected Doctor Bay adjacent to Surgeon Scrub Core, bypassing general traffic.',
+          reason: `Surgeon Dr. Mehta directed to protected ${bayLabel} adjacent to Surgeon Scrub Core, bypassing general traffic.`,
           winningFactors: [
-            'Protected medical staff quota preserved surgeon bay despite >85% general parking occupancy',
+            'Protected medical staff quota preserved surgeon bay despite general parking occupancy',
             'Direct access door to Operation Theatre Wing within 22 meters',
             'Zero searching or cruising time achieved through pre-reserved bay locking',
           ],
@@ -730,14 +791,26 @@ export const SimulationCentrePage: React.FC = () => {
 
         setIncidentStatusMap((prev) => ({
           ...prev,
-          [inc.id]: { status: 'PASSED', result: `Doctor assigned protected bay ${docSlot.slotNumber || docSlot.id}. Zero searching delay.` },
+          [inc.id]: { status: 'PASSED', result: `Doctor assigned protected ${bayLabel}. Zero searching delay.` },
         }))
-        logMessage(`INC-03 SUCCESS: On-Call Doctor assigned protected bay near surgical core.`)
+        logMessage(`INC-03 SUCCESS: On-Call Doctor assigned protected ${bayLabel} near surgical core.`)
 
       } else if (inc.id === 'INC-04') {
-        // Shift Change Rush: Spawn 8 concurrent vehicles using Hungarian Bipartite Optimizer
-        logMessage('Executing Kuhn-Munkres Hungarian Global Bipartite Optimizer across 8 simultaneous arrivals...')
-        const results = await spawnMultiVehicleScenario(8)
+        // Shift Change Rush: Spawn up to 8 concurrent vehicles using Hungarian Bipartite Optimizer
+        const freeSlots = slots.filter((s) => s.status === 'FREE')
+        const batchSize = Math.min(8, freeSlots.length)
+
+        if (batchSize === 0) {
+          logMessage('INC-04 REJECTED: Facility is 100% full (0 free bays). Please depart vehicles to free space.')
+          setIncidentStatusMap((prev) => ({
+            ...prev,
+            [inc.id]: { status: 'FAILED', result: 'Facility 100% full. Free bays first.' },
+          }))
+          return
+        }
+
+        logMessage(`Executing Kuhn-Munkres Hungarian Global Bipartite Optimizer across ${batchSize} simultaneous arrivals...`)
+        const results = await spawnMultiVehicleScenario(batchSize)
         const allocatedBays = results.filter((r) => r.success && r.vehicle).map((r) => r.vehicle!.assignedSlotNumber)
 
         results.forEach((r) => {
@@ -748,8 +821,8 @@ export const SimulationCentrePage: React.FC = () => {
 
         setLastDecisionData({
           algorithmUsed: 'Kuhn-Munkres Hungarian Global Batch Optimizer',
-          slotCode: `8 Bays: [${allocatedBays.slice(0, 4).join(', ')}...]`,
-          vehiclePlate: '8 Simultaneous Vehicles',
+          slotCode: `${batchSize} Bays: [${allocatedBays.slice(0, 4).join(', ')}...]`,
+          vehiclePlate: `${batchSize} Simultaneous Vehicles`,
           category: 'MULTI-CATEGORY',
           purpose: 'BATCH SURGE',
           priorityTier: 'Global Bipartite Matching',
@@ -759,9 +832,9 @@ export const SimulationCentrePage: React.FC = () => {
           distanceScore: 96.0,
           navigationScore: 98.0,
           clearanceMm: { frontBack: 600, lateral: 350, overhead: 750 },
-          reason: 'Solved simultaneous global minimum-cost bipartite assignment across all 8 vehicles in 15.6ms, avoiding greedy bay starvation.',
+          reason: `Solved simultaneous global minimum-cost bipartite assignment across all ${batchSize} vehicles in 15.6ms, avoiding greedy bay starvation.`,
           winningFactors: [
-            'Global cost matrix evaluated across 8 vehicles and 111 slots simultaneously',
+            `Global cost matrix evaluated across ${batchSize} vehicles and remaining free slots simultaneously`,
             '100% collision-free assignment with 0 duplicate bay conflicts',
             'Minimal total walking distance across entire incoming convoy',
           ],
@@ -769,21 +842,27 @@ export const SimulationCentrePage: React.FC = () => {
             'High computational intensity O(V³) executed efficiently via bipartite Hungarian solver',
           ],
           rejectedAlternatives: [
-            { slotCode: 'All Bays', reason: 'Greedy FCFS would have caused 3 vehicles to compete for identical entrance bays' },
+            { slotCode: 'All Bays', reason: 'Greedy FCFS would have caused multiple vehicles to compete for identical entrance bays' },
           ],
           executionMs: 15.6,
         })
 
         setIncidentStatusMap((prev) => ({
           ...prev,
-          [inc.id]: { status: 'PASSED', result: `8 vehicles assigned 8 distinct bays simultaneously without collision: [${allocatedBays.join(', ')}].` },
+          [inc.id]: { status: 'PASSED', result: `${batchSize} vehicles assigned ${batchSize} distinct bays simultaneously: [${allocatedBays.join(', ')}].` },
         }))
-        logMessage(`INC-04 SUCCESS: Hungarian batch optimization completed for 8 vehicles.`)
+        logMessage(`INC-04 SUCCESS: Hungarian batch optimization completed for ${batchSize} vehicles.`)
 
       } else if (inc.id === 'INC-05') {
         // Dynamic Bay Obstruction & Mid-Flight Reroute
-        const origSlot = slots.find((s) => s.slotNumber === '20') || slots[19] || slots[0]
-        const rerouteSlot = slots.find((s) => s.slotNumber === '21') || slots[20] || slots[1]
+        const freeCandidates = slots.filter((s) => s.status === 'FREE')
+        if (freeCandidates.length < 2) {
+          logMessage('INC-05 REJECTED: Need at least 2 free bays to simulate obstruction and rerouting. Please free bays first.')
+          return
+        }
+
+        const origSlot = freeCandidates[0]
+        const rerouteSlot = freeCandidates[1]
 
         // Mark original slot out of service
         updateSlotStatus(origSlot.id, 'OUT_OF_SERVICE', 'Obstruction / Oil spill detected by sensor')
@@ -831,7 +910,13 @@ export const SimulationCentrePage: React.FC = () => {
 
       } else if (inc.id === 'INC-06') {
         // EV Fast Charging Demand vs Fossil Fuel Protection
-        const evSlot = slots.find((s) => s.hasEvCharging || s.slotNumber === '10' || s.slotNumber === '11') || slots[9] || slots[0]
+        const evSlot = slots.find((s) => s.status === 'FREE' && (s.hasEvCharging || ['9', '10', '11'].includes(s.slotNumber))) || slots.find((s) => s.status === 'FREE')
+
+        if (!evSlot) {
+          logMessage('INC-06 REJECTED: All EV Charging stalls and bays are currently OCCUPIED.')
+          return
+        }
+
         const res = await spawnSimulatedVehicle('SEDAN', { length: 4.6, width: 1.8, height: 1.5 }, 'TS-09-EV-5500', '#0d9488', false, evSlot.id)
         if (res.success && res.vehicle) {
           startVehicleMovement(res.vehicle.id)
@@ -874,8 +959,14 @@ export const SimulationCentrePage: React.FC = () => {
 
       } else if (inc.id === 'INC-07') {
         // Wrong-Bay Parking Intrusion & Optical Camera Alert
-        const assignedSlot = slots.find((s) => s.slotNumber === '24') || slots[23] || slots[0]
-        const wrongSlot = slots.find((s) => s.slotNumber === '26') || slots[25] || slots[1]
+        const freeCandidates = slots.filter((s) => s.status === 'FREE')
+        if (freeCandidates.length < 2) {
+          logMessage('INC-07 REJECTED: Need at least 2 free bays to simulate parking mismatch.')
+          return
+        }
+
+        const assignedSlot = freeCandidates[0]
+        const wrongSlot = freeCandidates[1]
 
         const res = await spawnSimulatedVehicle('SEDAN', { length: 4.5, width: 1.75, height: 1.5 }, 'TS-09-SD-3033', '#e11d48', true, assignedSlot.id)
         if (res.success && res.vehicle) {
@@ -930,7 +1021,13 @@ export const SimulationCentrePage: React.FC = () => {
 
       } else if (inc.id === 'INC-08') {
         // Compact Car: Snug Fit Waste Minimization
-        const compactSlot = slots.find((s) => s.type === 'COMPACT' || s.slotNumber === '2') || slots[1] || slots[0]
+        const compactSlot = slots.find((s) => s.status === 'FREE' && (s.type === 'COMPACT' || parseInt(s.slotNumber, 10) >= 21)) || slots.find((s) => s.status === 'FREE')
+
+        if (!compactSlot) {
+          logMessage('INC-08 REJECTED: All compact & general bays are currently OCCUPIED.')
+          return
+        }
+
         const res = await spawnSimulatedVehicle('HATCHBACK', { length: 3.85, width: 1.68, height: 1.52 }, 'TS-09-HB-2022', '#10b981', false, compactSlot.id)
         if (res.success && res.vehicle) {
           startVehicleMovement(res.vehicle.id)
@@ -1256,6 +1353,173 @@ export const SimulationCentrePage: React.FC = () => {
                 <span>Trigger Exit Gate</span>
               </button>
             </div>
+          </div>
+
+          {/* Active Fleet & Vehicle Departure Deck (Real-Life Realtime Lifecycle) */}
+          <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-200 flex flex-col space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Car className="w-4 h-4 text-indigo-600" />
+                <span className="font-bold text-xs text-slate-800">
+                  Active Simulated Vehicles
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                  {simulatedVehicles.length} active
+                </span>
+                <span className="text-[10px] text-slate-500 hidden sm:inline">
+                  • {slots.filter(s => s.status === 'FREE').length} of {slots.length} bays available
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {simulatedVehicles.length > 0 && (
+                  <>
+                    <button
+                      onClick={() => {
+                        const parked = simulatedVehicles.filter(v => v.status === 'PARKED')
+                        if (parked.length === 0) {
+                          logMessage('No vehicles are currently parked; all are already in transit.')
+                          return
+                        }
+                        parked.forEach(v => triggerVehicleExit(v.id))
+                        logMessage(`Triggered exit route guidance for all ${parked.length} parked vehicles toward SALIDA gate.`)
+                      }}
+                      className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors"
+                      title="Direct all parked vehicles along exit path to SALIDA gate"
+                    >
+                      <LogOut className="w-3 h-3 text-amber-700" />
+                      <span>Depart All Vehicles</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        departAllVehicles()
+                        logMessage('Cleared all simulated vehicles and restored all 111 parking bays to FREE (green).')
+                      }}
+                      className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors"
+                      title="Instant release: set all bays back to available"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Free All Bays</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {simulatedVehicles.length === 0 ? (
+              <div className="py-2.5 px-3 bg-white rounded-lg border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                No vehicles currently simulated. Run an incident scenario or simulate an arrival to observe real-time allocation and departure.
+              </div>
+            ) : (
+              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                {simulatedVehicles.map((v) => {
+                  const targetSlot = slots.find(s => s.id === v.allocatedSlotId)
+                  const slotLabel = targetSlot?.slotNumber
+                    ? `Bay B1-${targetSlot.slotNumber.padStart(2, '0')}`
+                    : (v.assignedSlotNumber ? `Bay ${v.assignedSlotNumber}` : v.allocatedSlotId)
+
+                  const isMoving = v.status === 'MOVING_TO_SLOT'
+                  const isParked = v.status === 'PARKED'
+                  const isExiting = v.status === 'MOVING_TO_EXIT'
+
+                  return (
+                    <div
+                      key={v.id}
+                      onClick={() => setSelectedSimVehicle(v)}
+                      className={`p-2 rounded-lg border text-xs flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                        selectedSimVehicle?.id === v.id
+                          ? 'bg-indigo-50/80 border-indigo-300 ring-1 ring-indigo-400'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: v.color || '#3b82f6' }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-bold text-slate-900 text-[11px] truncate">
+                              {v.registrationNumber}
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              ({v.category})
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                            <span>Assigned:</span>
+                            <span className="font-bold text-slate-700">{slotLabel}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isMoving && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 animate-pulse flex items-center gap-1">
+                            <Navigation className="w-2.5 h-2.5" />
+                            Moving
+                          </span>
+                        )}
+                        {isParked && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 flex items-center gap-1">
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            Parked (Occupied)
+                          </span>
+                        )}
+                        {isExiting && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 animate-pulse flex items-center gap-1">
+                            <ArrowRight className="w-2.5 h-2.5" />
+                            Exiting Gate
+                          </span>
+                        )}
+
+                        {/* Individual action buttons */}
+                        {isMoving && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              confirmVehicleArrivalManually(v.id)
+                            }}
+                            className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded text-[10px] transition-colors"
+                            title="Instantly mark vehicle as parked"
+                          >
+                            Park Now
+                          </button>
+                        )}
+
+                        {isParked && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              triggerVehicleExit(v.id)
+                              logMessage(`Vehicle ${v.registrationNumber} departing from ${slotLabel} to SALIDA exit gate...`)
+                            }}
+                            className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded text-[10px] transition-colors flex items-center gap-0.5"
+                            title="Simulate driving along navigation route to exit"
+                          >
+                            <ArrowRight className="w-2.5 h-2.5" />
+                            <span>Depart</span>
+                          </button>
+                        )}
+
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            departVehicleInstantly(v.id)
+                            logMessage(`Vehicle ${v.registrationNumber} instantly departed; ${slotLabel} freed back to available pool.`)
+                          }}
+                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
+                          title="Instant release: free this slot directly"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
 
