@@ -56,3 +56,6 @@ htmlcov/
 *.njsproj
 *.sln
 *.sw?
+
+# Raw dataset archives
+Datasets/
