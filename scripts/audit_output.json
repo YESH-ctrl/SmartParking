@@ -1,0 +1,34 @@
+{
+  "partialUniqueIndex": {
+    "status": "VERIFIED",
+    "def": "CREATE UNIQUE INDEX unique_active_slot_allocation ON public.slot_allocations USING btree (parking_slot_id) WHERE (allocation_status = 'active'::text)"
+  },
+  "liveConcurrency": {
+    "status": "VERIFIED",
+    "successCount": 1,
+    "conflictCount": 1
+  },
+  "rlsAudit": {
+    "totalEnabled": 37,
+    "disabled": [],
+    "policyCount": 50,
+    "status": "VERIFIED"
+  },
+  "securityDefiner": {
+    "status": "VERIFIED",
+    "function": "allocate_slot_atomic",
+    "security": "DEFINER"
+  },
+  "secretAudit": {
+    "envExampleClean": true,
+    "status": "VERIFIED"
+  },
+  "census": {
+    "orgs": "1",
+    "facilities": "1",
+    "floors": "2",
+    "slots": "111",
+    "cameras": "14",
+    "pricing_plans": "1"
+  }
+}
